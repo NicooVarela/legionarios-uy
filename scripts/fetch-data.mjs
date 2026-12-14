@@ -2,6 +2,7 @@
 // Uso: FOOTBALL_DATA_TOKEN=xxxx npm run fetch
 import { COMPETITIONS } from './lib/competitions.mjs';
 import { writeOutput } from './lib/output.mjs';
+import { fetchWikidataDetails } from './lib/wikidata.mjs';
 
 // En local, el token puede estar en .env (en CI viene como secret).
 try {
@@ -16,7 +17,7 @@ if (!TOKEN) {
 
 const API = 'https://api.football-data.org/v4';
 const DELAY_MS = 6500; // plan gratis: 10 pedidos por minuto
-const DAYS_BACK = 3;
+const DAYS_BACK = 30; // para "últimos resultados" en la ficha del jugador
 const DAYS_AHEAD = 30;
 const NATIONALITY = 'Uruguay';
 
@@ -56,7 +57,7 @@ async function main() {
   const players = new Map(); // id → jugador
   const teams = new Map(); // id de equipo → ids de jugadores uruguayos
 
-  console.log('1/2 Planteles');
+  console.log('1/4 Planteles');
   for (const comp of COMPETITIONS) {
     const data = await api(`/competitions/${comp.code}/teams`);
     let found = 0;
@@ -86,7 +87,7 @@ async function main() {
     console.log(`  ${comp.code.padEnd(4)} ${String(found).padStart(3)} uruguayos (${withSquad}/${data.teams?.length ?? 0} equipos con plantel)`);
   }
 
-  console.log('2/2 Partidos');
+  console.log('2/4 Partidos');
   const now = new Date();
   const from = isoDate(addDays(now, -DAYS_BACK));
   const to = isoDate(addDays(now, DAYS_AHEAD));
@@ -114,8 +115,50 @@ async function main() {
     console.log(`  ${comp.code.padEnd(4)} ${String(kept).padStart(3)} partidos con uruguayos`);
   }
 
+  console.log('3/4 Estadísticas de temporada (goleadores)');
+  const season = new Map(); // id jugador → [{competition, goals, assists, ...}]
+  for (const comp of COMPETITIONS) {
+    const data = await api(`/competitions/${comp.code}/scorers?limit=500`);
+    const s = data.season ?? {};
+    const startY = s.startDate?.slice(0, 4);
+    const endY = s.endDate?.slice(0, 4);
+    const label = startY && endY && startY !== endY ? `${startY}/${endY.slice(2)}` : startY ?? null;
+    let found = 0;
+    for (const row of data.scorers ?? []) {
+      if (!players.has(row.player.id)) continue;
+      found++;
+      const list = season.get(row.player.id) ?? [];
+      list.push({
+        competition: comp.name,
+        season: label,
+        team: row.team?.shortName ?? row.team?.name ?? null,
+        playedMatches: row.playedMatches ?? null,
+        goals: row.goals ?? 0,
+        assists: row.assists ?? 0,
+        penalties: row.penalties ?? 0,
+      });
+      season.set(row.player.id, list);
+    }
+    console.log(`  ${comp.code.padEnd(4)} ${String(found).padStart(3)} uruguayos goleadores`);
+  }
+
+  console.log('4/4 Trayectoria (Wikidata)');
+  let wiki = new Map();
+  try {
+    wiki = await fetchWikidataDetails([...players.values()]);
+    console.log(`  ${wiki.size}/${players.size} jugadores encontrados`);
+  } catch (err) {
+    // Wikidata es complementario: si falla, se publica igual sin trayectoria.
+    console.warn(`  Wikidata no disponible: ${err.message}`);
+  }
+
   await writeOutput({
-    players: [...players.values()].map(({ league, ...p }) => ({ ...p, league: { code: league.code, name: league.name, country: league.country } })),
+    players: [...players.values()].map(({ league, ...p }) => ({
+      ...p,
+      league: { code: league.code, name: league.name, country: league.country },
+      season: season.get(p.id) ?? [],
+      bio: wiki.get(p.id) ?? null,
+    })),
     matches: [...matches.values()],
     competitions: COMPETITIONS.map(({ code, name, country }) => ({ code, name, country })),
   });

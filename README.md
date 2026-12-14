@@ -3,6 +3,8 @@
 Calendario web de los partidos de futbolistas uruguayos en el exterior, en hora de Uruguay.
 
 - **Hoy juegan**: partidos por día, filtrables por competición.
+- **Ficha del jugador** (tocando su nombre): datos personales, estadísticas de la temporada,
+  próximos partidos, últimos resultados del club y trayectoria en clubes y selección.
 - **Calendarios .ics**: uno general y uno por jugador, para suscribirse desde Google Calendar, Apple Calendar u Outlook (se actualizan solos).
 
 ## Cómo funciona
@@ -12,6 +14,10 @@ Sin backend ni base de datos. Un script (`scripts/fetch-data.mjs`) consulta la A
 de cada plantel, busca los partidos de sus clubes (últimos 3 días + próximos 30) y genera:
 
 - `public/data/data.json`: lo que lee la web
+
+Para la ficha también consulta los goleadores de cada competición (PJ, goles y asistencias) y
+[Wikidata](https://www.wikidata.org) (trayectoria, altura, lugar de nacimiento), cruzando por
+fecha de nacimiento y nombre.
 - `public/calendar/todos.ics` y `public/calendar/jugadores/<jugador>.ics`
 
 GitHub Actions corre el script cada 4 horas y publica `public/` en GitHub Pages.
@@ -45,4 +51,7 @@ FOOTBALL_DATA_TOKEN=tu_token npm run fetch   # tarda ~2-3 min por el límite de 
 
 - Se muestra el partido del **club**: no confirma si el jugador es titular (el plan gratis no trae alineaciones).
 - Ligas pagas en football-data.org: Argentina, MLS, México, Turquía, etc.
+- Estadísticas de temporada solo para jugadores con al menos un gol (el plan gratis no trae
+  minutos ni partidos jugados por jugador).
+- La trayectoria de Wikidata puede estar desactualizada o faltar para jugadores poco conocidos.
 - La nacionalidad viene de la API: jugadores con doble nacionalidad pueden figurar con la otra.

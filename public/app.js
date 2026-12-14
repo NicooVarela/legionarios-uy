@@ -112,7 +112,10 @@ function matchCard(m) {
         teamRow(m.away, m.score.away, uyTeamIds, showScore),
       ),
       h('div', { class: 'chips' },
-        players.map((p) => h('span', { class: 'chip', title: `${p.name} · ${p.position ?? ''} · ${p.team.name}` },
+        players.map((p) => h('button', {
+          class: 'chip', type: 'button', title: `Ver ficha de ${p.name}`,
+          onclick: () => openPlayer(p.slug),
+        },
           h('span', { class: 'pos' }, POS_ABBR[p.position] ?? '·'),
           p.name,
         )),
@@ -167,7 +170,7 @@ function renderPlayers() {
         : 'Sin partidos próximos';
       return h('li', { class: 'card player' },
         h('div', {},
-          h('div', { class: 'name' }, p.name),
+          h('button', { class: 'link-btn name', type: 'button', onclick: () => openPlayer(p.slug) }, p.name),
           h('div', { class: 'meta' }, [p.position, p.team.shortName || p.team.name, p.league.name].filter(Boolean).join(' · ')),
           h('div', { class: 'meta' }, nextText),
         ),
@@ -177,6 +180,150 @@ function renderPlayers() {
   document.getElementById('player-list').replaceChildren(
     ...(items.length ? items : [h('li', { class: 'muted' }, 'No hay jugadores que coincidan.')]),
   );
+}
+
+// ---------- Ficha del jugador ----------
+
+const shortDateFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, day: 'numeric', month: 'short' });
+const birthFmt = new Intl.DateTimeFormat('es-UY', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
+
+function ageFrom(birth) {
+  if (!birth) return null;
+  const b = new Date(`${birth}T00:00:00Z`);
+  const now = new Date();
+  let age = now.getUTCFullYear() - b.getUTCFullYear();
+  if (now.getUTCMonth() < b.getUTCMonth() || (now.getUTCMonth() === b.getUTCMonth() && now.getUTCDate() < b.getUTCDate())) age--;
+  return age;
+}
+
+const fact = (k, v) => (v == null || v === '' ? null : h('div', { class: 'fact' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)));
+
+function yearsLabel(s, isLast) {
+  if (!s.from) return '';
+  if (!s.to) return isLast ? `${s.from}–actualidad` : `${s.from}–`;
+  return s.from === s.to ? `${s.from}` : `${s.from}–${s.to}`;
+}
+
+function timeline(stints) {
+  return h('ol', { class: 'timeline' },
+    stints.map((s, i) => {
+      const isLast = i === stints.length - 1;
+      const nums = [s.apps != null ? `${s.apps} PJ` : null, s.goals != null ? `${s.goals} G` : null].filter(Boolean).join(' · ');
+      return h('li', { class: !s.to && isLast ? 'current' : null },
+        h('div', {}, h('div', { class: 'years' }, yearsLabel(s, isLast)), h('div', { class: 'team-name' }, s.team)),
+        nums ? h('div', { class: 'nums' }, nums) : null,
+      );
+    }),
+  );
+}
+
+function resultBadge(m, teamId) {
+  if (m.score.home == null) return h('span', { class: 'badge N' }, '–');
+  const mine = m.home.id === teamId ? m.score.home : m.score.away;
+  const theirs = m.home.id === teamId ? m.score.away : m.score.home;
+  const r = mine > theirs ? ['W', 'G'] : mine < theirs ? ['L', 'P'] : ['D', 'E'];
+  return h('span', { class: `badge ${r[0]}`, 'aria-label': { W: 'Ganó', L: 'Perdió', D: 'Empató' }[r[0]] }, r[1]);
+}
+
+function matchLine(m, p, past) {
+  const vs = `${m.home.shortName} ${past && m.score.home != null ? `${m.score.home}-${m.score.away}` : 'vs'} ${m.away.shortName}`;
+  return h('li', {},
+    past ? resultBadge(m, p.team.id) : h('span', { class: 'badge N', 'aria-hidden': 'true' }, '⚽'),
+    h('span', { class: 'date' }, past ? shortDateFmt.format(new Date(m.utcDate)) : `${shortDateFmt.format(new Date(m.utcDate))} ${timeFmt.format(new Date(m.utcDate))}`),
+    h('span', {}, vs, h('span', { class: 'muted small' }, ` · ${m.competition.name}`)),
+  );
+}
+
+function nationalLabel(name) {
+  const sub = name.match(/sub-?\s?(\d+)/i);
+  if (sub) return `Uruguay Sub-${sub[1]}`;
+  if (/ol[ií]mpic/i.test(name)) return 'Uruguay Olímpica';
+  if (/^selecci[oó]n de f[uú]tbol de uruguay$/i.test(name)) return 'Uruguay (mayor)';
+  return name;
+}
+
+function playerDetail(p) {
+  const bio = p.bio ?? {};
+  const now = Date.now();
+  const own = state.data.matches.filter((m) => m.players.includes(p.id));
+  const past = own.filter((m) => m.status === 'FINISHED').slice(-5).reverse();
+  const upcoming = own.filter((m) => new Date(m.utcDate).getTime() > now && m.status !== 'FINISHED').slice(0, 3);
+  const career = bio.career ?? [];
+  const national = bio.nationalTeams ?? [];
+  const age = ageFrom(p.birth);
+
+  const sections = [
+    h('h3', {}, 'Datos personales'),
+    h('div', { class: 'facts' },
+      fact('Edad', age != null ? `${age} años` : null),
+      fact('Nacimiento', p.birth ? birthFmt.format(new Date(`${p.birth}T00:00:00Z`)) : null),
+      fact('Lugar', bio.birthPlace),
+      fact('Altura', bio.height ? `${(bio.height / 100).toFixed(2).replace('.', ',')} m` : null),
+      fact('Posición', p.position),
+    ),
+
+    h('h3', {}, 'Temporada'),
+    p.season.length
+      ? h('table', { class: 'stats' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'Competición'), h('th', { title: 'Partidos jugados' }, 'PJ'), h('th', { title: 'Goles' }, 'G'), h('th', { title: 'Asistencias' }, 'A'))),
+          h('tbody', {}, p.season.map((s) => h('tr', {},
+            h('td', {}, `${s.competition}${s.season ? ` ${s.season}` : ''}`),
+            h('td', {}, s.playedMatches ?? '–'), h('td', {}, s.goals), h('td', {}, s.assists ?? 0),
+          ))),
+        )
+      : h('p', { class: 'muted small' }, 'Sin goles esta temporada en las competiciones que seguimos.'),
+    h('p', { class: 'note' }, 'Estadísticas disponibles solo para jugadores con al menos un gol.'),
+  ];
+
+  if (upcoming.length) sections.push(h('h3', {}, 'Próximos partidos'), h('ul', { class: 'results' }, upcoming.map((m) => matchLine(m, p, false))));
+  if (past.length) sections.push(h('h3', {}, `Últimos resultados de ${p.team.shortName}`), h('ul', { class: 'results' }, past.map((m) => matchLine(m, p, true))));
+
+  if (career.length) sections.push(h('h3', {}, 'Trayectoria'), timeline(career));
+  if (national.length) sections.push(h('h3', {}, 'Selección'), timeline(national.map((s) => ({ ...s, team: nationalLabel(s.team) }))));
+  if (career.length || national.length) sections.push(h('p', { class: 'note' }, 'Trayectoria según Wikidata; puede no estar al día.'));
+  if (!p.bio) sections.push(h('p', { class: 'note' }, 'Todavía no tenemos la trayectoria de este jugador.'));
+
+  sections.push(h('div', { class: 'pd-actions' },
+    subscribeActions(`calendar/jugadores/${p.slug}.ics`, p.name),
+    bio.wikipedia ? h('a', { class: 'btn ghost', href: bio.wikipedia, target: '_blank', rel: 'noopener' }, 'Wikipedia') : null,
+  ));
+
+  return [
+    h('header', { class: 'pd-head' },
+      h('h2', { id: 'pd-name' }, p.name),
+      h('div', { class: 'sub' }, crest(p.team), `${p.team.shortName || p.team.name} · ${p.league.name}`),
+      h('button', { class: 'pd-close', type: 'button', 'aria-label': 'Cerrar', onclick: () => closePlayer() }, '×'),
+    ),
+    h('div', { class: 'pd-body' }, sections),
+  ];
+}
+
+const dialog = () => document.getElementById('player-dialog');
+
+function showPlayerFromHash() {
+  const slug = decodeURIComponent(location.hash.match(/^#jugador\/(.+)$/)?.[1] ?? '');
+  const p = slug && state.data?.players.find((x) => x.slug === slug);
+  const dlg = dialog();
+  if (!p) {
+    if (dlg.open) dlg.close();
+    return;
+  }
+  document.getElementById('player-detail').replaceChildren(...playerDetail(p));
+  document.title = `${p.name} · Legionarios UY`;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+}
+
+function openPlayer(slug) {
+  const target = `#jugador/${encodeURIComponent(slug)}`;
+  // Si el hash ya es ese, no hay hashchange: abrir directo.
+  if (location.hash === target) showPlayerFromHash();
+  else location.hash = target;
+}
+
+function closePlayer() {
+  if (location.hash.startsWith('#jugador/')) history.pushState(null, '', location.pathname + location.search);
+  if (dialog().open) dialog().close();
 }
 
 function render() {
@@ -210,6 +357,15 @@ async function init() {
   document.getElementById('all-actions').replaceChildren(...subscribeActions('calendar/todos.ics', 'todos los uruguayos'));
 
   render();
+
+  const dlg = dialog();
+  dlg.addEventListener('close', () => {
+    document.title = 'Legionarios UY · Cuándo juegan los uruguayos en el exterior';
+    if (location.hash.startsWith('#jugador/')) history.pushState(null, '', location.pathname + location.search);
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  window.addEventListener('hashchange', showPlayerFromHash);
+  showPlayerFromHash();
 }
 
 init();
