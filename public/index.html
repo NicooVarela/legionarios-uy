@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legionarios UY · Cuándo juegan los uruguayos en el exterior</title>
+  <meta name="description" content="Calendario de partidos de futbolistas uruguayos en las principales ligas del mundo, en hora de Uruguay.">
+  <meta name="theme-color" content="#0b3d6b">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <h1>Legionarios <span class="uy">UY</span></h1>
+      <p class="tagline">Cuándo juegan los uruguayos en el exterior · hora de Uruguay</p>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="demo-banner" hidden>
+    Datos de ejemplo. Corré <code>npm run fetch</code> con tu token para ver datos reales.
+  </div>
+
+  <main class="wrap">
+    <section aria-labelledby="hoy-title">
+      <div class="section-head">
+        <h2 id="hoy-title">Partidos</h2>
+        <select id="league-filter" aria-label="Filtrar por competición">
+          <option value="">Todas las competiciones</option>
+        </select>
+      </div>
+      <nav id="day-strip" class="day-strip" aria-label="Elegir día"></nav>
+      <div id="match-list" class="match-list" aria-live="polite">
+        <p class="muted">Cargando…</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="cal-title" class="calendars">
+      <div class="section-head">
+        <h2 id="cal-title">Agregá los partidos a tu calendario</h2>
+      </div>
+      <div class="subscribe-all card">
+        <div>
+          <strong>Todos los uruguayos</strong>
+          <p class="muted small">Se actualiza solo en Google Calendar, Apple Calendar u Outlook.</p>
+        </div>
+        <div class="actions" id="all-actions"></div>
+      </div>
+
+      <input id="player-search" class="search" type="search" placeholder="Buscar jugador o club…" aria-label="Buscar jugador o club">
+      <ul id="player-list" class="player-list"></ul>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <p class="muted small">
+      Datos: <a href="https://www.football-data.org" rel="noopener">football-data.org</a> ·
+      <span id="updated"></span><br>
+      Se muestra el partido del club; que el jugador juegue depende de la alineación.
+    </p>
+  </footer>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "legionarios-uy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Calendario de partidos de futbolistas uruguayos en el exterior",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "fetch": "node scripts/fetch-data.mjs",
+    "demo": "node scripts/build-demo.mjs",
+    "dev": "python3 -m http.server 5173 --directory public"
+  }
+}
