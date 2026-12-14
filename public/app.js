@@ -34,16 +34,6 @@ function h(tag, attrs = {}, ...children) {
 
 const state = { data: null, players: new Map(), day: dayKey(new Date()), league: '', query: '' };
 
-function calendarUrl(path) {
-  return new URL(path, location.href);
-}
-function webcalUrl(path) {
-  // URL.protocol no permite pasar de http(s) a webcal, se reemplaza como texto.
-  return calendarUrl(path).href.replace(/^https?:/, 'webcal:');
-}
-function googleUrl(path) {
-  return `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcalUrl(path))}`;
-}
 
 function crest(team) {
   if (team.crest) return h('img', { class: 'crest', src: team.crest, alt: '', loading: 'lazy' });
@@ -145,12 +135,6 @@ function renderMatches() {
   );
 }
 
-function subscribeActions(path, label) {
-  return [
-    h('a', { class: 'btn', href: googleUrl(path), target: '_blank', rel: 'noopener', 'aria-label': `Agregar ${label} a Google Calendar` }, 'Google Calendar'),
-    h('a', { class: 'btn ghost', href: webcalUrl(path), 'aria-label': `Suscribirse a ${label} (Apple, Outlook)` }, 'Apple / Outlook'),
-  ];
-}
 
 function nextMatchOf(player) {
   const now = Date.now() - 2 * 3600000;
@@ -174,7 +158,7 @@ function renderPlayers() {
           h('div', { class: 'meta' }, [p.position, p.team.shortName || p.team.name, p.league.name].filter(Boolean).join(' · ')),
           h('div', { class: 'meta' }, nextText),
         ),
-        h('div', { class: 'actions' }, subscribeActions(`calendar/jugadores/${p.slug}.ics`, p.name)),
+        h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Ver ficha de ${p.name}`, onclick: () => openPlayer(p.slug) }, 'Ver ficha'),
       );
     });
   document.getElementById('player-list').replaceChildren(
@@ -283,11 +267,6 @@ function playerDetail(p) {
   if (career.length || national.length) sections.push(h('p', { class: 'note' }, 'Trayectoria según Wikidata; puede no estar al día.'));
   if (!p.bio) sections.push(h('p', { class: 'note' }, 'Todavía no tenemos la trayectoria de este jugador.'));
 
-  sections.push(h('div', { class: 'pd-actions' },
-    subscribeActions(`calendar/jugadores/${p.slug}.ics`, p.name),
-    bio.wikipedia ? h('a', { class: 'btn ghost', href: bio.wikipedia, target: '_blank', rel: 'noopener' }, 'Wikipedia') : null,
-  ));
-
   return [
     h('header', { class: 'pd-head' },
       h('h2', { id: 'pd-name' }, p.name),
@@ -354,7 +333,6 @@ async function init() {
   }
   select.addEventListener('change', () => { state.league = select.value; render(); });
   document.getElementById('player-search').addEventListener('input', (e) => { state.query = e.target.value; renderPlayers(); });
-  document.getElementById('all-actions').replaceChildren(...subscribeActions('calendar/todos.ics', 'todos los uruguayos'));
 
   render();
 

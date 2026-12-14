@@ -3,9 +3,9 @@
 Calendario web de los partidos de futbolistas uruguayos en el exterior, en hora de Uruguay.
 
 - **Hoy juegan**: partidos por día, filtrables por competición.
-- **Ficha del jugador** (tocando su nombre): datos personales, estadísticas de la temporada,
+- **Ficha del jugador** (tocando su nombre o "Ver ficha"): datos personales, estadísticas de la temporada,
   próximos partidos, últimos resultados del club y trayectoria en clubes y selección.
-- **Calendarios .ics**: uno general y uno por jugador, para suscribirse desde Google Calendar, Apple Calendar u Outlook (se actualizan solos).
+- **Calendarios .ics**: se siguen generando (uno general y uno por jugador) en `calendar/`, pero la web ya no muestra los botones para suscribirse.
 
 ## Cómo funciona
 
