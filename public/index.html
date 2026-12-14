@@ -2,60 +2,39 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Legionarios UY · Cuándo juegan los uruguayos en el exterior</title>
   <meta name="description" content="Calendario de partidos de futbolistas uruguayos en las principales ligas del mundo, en hora de Uruguay.">
-  <meta name="theme-color" content="#0b3d6b">
+  <meta name="theme-color" content="#eef1f6">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap">
-      <h1>Legionarios <span class="uy">UY</span></h1>
-      <p class="tagline">Cuándo juegan los uruguayos en el exterior · hora de Uruguay</p>
+  <div class="app">
+    <div id="demo-banner" class="demo-banner" hidden>
+      Datos de ejemplo. Corré <code>npm run fetch</code> con tu token para ver datos reales.
     </div>
-  </header>
-
-  <div id="demo-banner" class="demo-banner" hidden>
-    Datos de ejemplo. Corré <code>npm run fetch</code> con tu token para ver datos reales.
-  </div>
-
-  <main class="wrap">
-    <section aria-labelledby="hoy-title">
-      <div class="section-head">
-        <h2 id="hoy-title">Partidos</h2>
-        <select id="league-filter" aria-label="Filtrar por competición">
-          <option value="">Todas las competiciones</option>
-        </select>
-      </div>
-      <nav id="day-strip" class="day-strip" aria-label="Elegir día"></nav>
-      <div id="match-list" class="match-list" aria-live="polite">
-        <p class="muted">Cargando…</p>
-      </div>
-    </section>
-
-    <section aria-labelledby="players-title">
-      <div class="section-head">
-        <h2 id="players-title">Jugadores</h2>
-      </div>
-      <input id="player-search" class="search" type="search" placeholder="Buscar jugador o club…" aria-label="Buscar jugador o club">
-      <ul id="player-list" class="player-list"></ul>
-    </section>
-  </main>
-
-  <dialog id="player-dialog" class="player-dialog" aria-labelledby="pd-name">
-    <div id="player-detail"></div>
-  </dialog>
-
-  <footer class="site-footer wrap">
-    <p class="muted small">
+    <main id="view" class="view" aria-live="polite">
+      <p class="loading">Cargando…</p>
+    </main>
+    <footer class="site-footer">
       Datos: <a href="https://www.football-data.org" rel="noopener">football-data.org</a> ·
-      Trayectoria: <a href="https://www.wikidata.org" rel="noopener">Wikidata</a> ·
+      Trayectoria: <a href="https://www.wikidata.org" rel="noopener">Wikidata</a><br>
       <span id="updated"></span><br>
       Se muestra el partido del club; que el jugador juegue depende de la alineación.
-    </p>
-  </footer>
+    </footer>
+  </div>
+
+  <nav class="tabbar" aria-label="Secciones">
+    <a href="#/" class="tab" data-tab="matches">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span>Partidos</span>
+    </a>
+    <a href="#/jugadores" class="tab" data-tab="players">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.6c2.6.1 4.4 1.7 5 4.4"/></svg>
+      <span>Jugadores</span>
+    </a>
+  </nav>
 
   <script src="app.js" type="module"></script>
 </body>

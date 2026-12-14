@@ -2,19 +2,25 @@ const TZ = 'America/Montevideo';
 const DAYS_BEFORE = 1;
 const DAYS_AFTER = 7;
 
+// ---------- Formatos ----------
 const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const timeFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 const dowFmt = new Intl.DateTimeFormat('es-UY', { timeZone: 'UTC', weekday: 'short' });
 const longDayFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
+const headDayFmt = new Intl.DateTimeFormat('es-UY', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
+const shortDateFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, day: 'numeric', month: 'short' });
+const birthFmt = new Intl.DateTimeFormat('es-UY', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 const updatedFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
 
 const dayKey = (date) => dayKeyFmt.format(new Date(date));
 const keyToDate = (key) => new Date(`${key}T12:00:00Z`);
 const addDays = (key, n) => new Date(keyToDate(key).getTime() + n * 86400000).toISOString().slice(0, 10);
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const POS_ABBR = { Arquero: 'ARQ', Defensa: 'DEF', Mediocampista: 'MED', Delantero: 'DEL' };
 const LIVE = new Set(['IN_PLAY', 'PAUSED', 'LIVE']);
 const STATUS_LABEL = { FINISHED: 'Final', POSTPONED: 'Postergado', CANCELLED: 'Cancelado', SUSPENDED: 'Suspendido' };
+const TITLE = 'Legionarios UY · Cuándo juegan los uruguayos en el exterior';
 
 /** Crea un elemento DOM. Los textos van siempre como textContent. */
 function h(tag, attrs = {}, ...children) {
@@ -32,144 +38,301 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-const state = { data: null, players: new Map(), day: dayKey(new Date()), league: '', query: '' };
+/** Ícono SVG a partir de paths fijos definidos en este archivo. */
+function icon(paths, cls) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  if (cls) svg.setAttribute('class', cls);
+  for (const d of paths) {
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+const ICON_CHEVRON = ['M6 15l6-6 6 6'];
+const ICON_BACK = ['M15 5l-7 7 7 7'];
+const ICON_SEARCH = ['M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z', 'M20 20l-4.6-4.6'];
 
+const state = {
+  data: null,
+  players: new Map(),
+  day: dayKey(new Date()),
+  league: '',
+  query: '',
+  playerLeague: '',
+  collapsed: new Set(),
+  playerTab: 'perfil',
+  lastSlug: null,
+  lastView: null,
+  internalNav: 0, // navegaciones dentro del sitio (para el botón Volver)
+};
+
+// ---------- Piezas comunes ----------
 
 function crest(team) {
-  if (team.crest) return h('img', { class: 'crest', src: team.crest, alt: '', loading: 'lazy' });
-  const initials = (team.shortName || team.name).split(/\s+/).map((w) => w[0]).join('').slice(0, 3);
+  if (team?.crest) return h('img', { class: 'crest', src: team.crest, alt: '', loading: 'lazy' });
+  const initials = (team?.shortName || team?.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 3);
   return h('span', { class: 'crest fallback', 'aria-hidden': 'true' }, initials);
 }
+
+const initialsOf = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+function statusText(m) {
+  if (LIVE.has(m.status)) return 'En vivo';
+  return STATUS_LABEL[m.status] ?? timeFmt.format(new Date(m.utcDate));
+}
+
+function playersOf(m) {
+  return m.players.map((id) => state.players.get(id)).filter(Boolean);
+}
+
+function go(hash) {
+  if (location.hash === hash) render();
+  else location.hash = hash;
+}
+
+const playerHash = (p) => `#/jugador/${encodeURIComponent(p.slug)}`;
+
+function playerChip(p) {
+  return h('button', {
+    class: 'pchip', type: 'button', title: `Ver ficha de ${p.name}`,
+    onclick: (e) => { e.stopPropagation(); go(playerHash(p)); },
+  }, h('span', { class: 'pos' }, POS_ABBR[p.position] ?? '·'), p.name);
+}
+
+function filterChips(options, current, onPick) {
+  return h('div', { class: 'chips-row', role: 'group', 'aria-label': 'Filtrar por competición' },
+    options.map(([value, label]) => h('button', {
+      class: 'filter', type: 'button', 'aria-pressed': String(current === value),
+      onclick: () => onPick(value),
+    }, label)),
+  );
+}
+
+function usedCompetitions() {
+  const used = new Set(state.data.matches.map((m) => m.competition.code));
+  return state.data.competitions.filter((c) => used.has(c.code));
+}
+
+function brandHeader(title, sub) {
+  return h('header', { class: 'top' },
+    h('div', {},
+      h('div', { class: 'brand' }, 'Legionarios ', h('b', {}, 'UY')),
+      h('h1', {}, title),
+      h('p', { class: 'sub' }, sub),
+    ),
+  );
+}
+
+// ---------- Pantalla: Partidos ----------
 
 function visibleMatches() {
   return state.data.matches.filter((m) => !state.league || m.competition.code === state.league);
 }
 
-function renderDays() {
-  const strip = document.getElementById('day-strip');
+function dayStrip() {
   const today = dayKey(new Date());
-  const counts = new Map();
-  for (const m of visibleMatches()) {
-    const k = dayKey(m.utcDate);
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
+  const withMatches = new Set(visibleMatches().map((m) => dayKey(m.utcDate)));
   const buttons = [];
   for (let i = -DAYS_BEFORE; i <= DAYS_AFTER; i++) {
     const key = addDays(today, i);
-    const label = i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : i === -1 ? 'Ayer' : dowFmt.format(keyToDate(key));
-    const n = counts.get(key) ?? 0;
-    buttons.push(
-      h('button', {
-        class: 'day', type: 'button', 'aria-pressed': String(key === state.day),
-        'aria-label': `${longDayFmt.format(keyToDate(key))}: ${n} partidos`,
-        onclick: () => { state.day = key; render(); },
-      },
-        h('span', { class: 'dow' }, label),
-        h('span', { class: 'num' }, Number(key.slice(8))),
-        h('span', { class: `count${n ? '' : ' zero'}` }, n ? `${n}` : '–'),
-      ),
-    );
+    const label = i === 0 ? 'Hoy' : i === 1 ? 'Mañ' : i === -1 ? 'Ayer' : dowFmt.format(keyToDate(key)).replace('.', '');
+    const has = withMatches.has(key);
+    buttons.push(h('button', {
+      class: 'day', type: 'button', 'aria-pressed': String(key === state.day),
+      'aria-label': `${headDayFmt.format(keyToDate(key))}${has ? '' : ', sin partidos'}`,
+      onclick: () => { state.day = key; render(); },
+    },
+      h('span', { class: 'num' }, Number(key.slice(8))),
+      h('span', { class: 'dow' }, label),
+      h('span', { class: `dot${has ? '' : ' off'}` }),
+    ));
   }
-  strip.replaceChildren(...buttons);
-  strip.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const strip = h('nav', { class: 'days', 'aria-label': 'Elegir día' }, buttons);
+  requestAnimationFrame(() => {
+    const sel = strip.querySelector('[aria-pressed="true"]');
+    if (sel) strip.scrollLeft = sel.offsetLeft - strip.clientWidth / 2 + sel.clientWidth / 2;
+  });
+  return strip;
 }
 
-function timeCell(m) {
-  if (LIVE.has(m.status)) return h('div', { class: 'time live' }, 'En vivo');
-  if (STATUS_LABEL[m.status]) return h('div', { class: 'time done' }, STATUS_LABEL[m.status]);
-  return h('div', { class: 'time' }, timeFmt.format(new Date(m.utcDate)));
+/** Partido destacado del día: en vivo > próximo > último terminado. */
+function featured(matches) {
+  const now = Date.now();
+  return (
+    matches.find((m) => LIVE.has(m.status)) ??
+    matches.find((m) => new Date(m.utcDate).getTime() > now && m.status !== 'FINISHED') ??
+    [...matches].reverse().find((m) => m.status === 'FINISHED') ??
+    matches[0]
+  );
 }
 
-function teamRow(team, score, uyTeamIds, showScore) {
-  return h('div', { class: `team${uyTeamIds.has(team.id) ? ' has-uy' : ''}` },
-    crest(team),
-    h('span', {}, team.shortName || team.name),
-    showScore ? h('span', { class: 'score' }, score ?? '') : null,
+function heroCard(m) {
+  const live = LIVE.has(m.status);
+  const showScore = live || m.status === 'FINISHED';
+  const side = (team, role) => h('div', { class: 'side' },
+    h('div', { class: 'crest-xl' }, crest(team)),
+    h('div', { class: 'tname' }, team.shortName || team.name),
+    h('div', { class: 'role' }, role),
+  );
+  const ps = playersOf(m);
+  return h('button', {
+    class: 'hero', type: 'button',
+    'aria-label': `${m.home.name} contra ${m.away.name}. Ver ficha de ${ps[0]?.name ?? ''}`,
+    onclick: () => ps[0] && go(playerHash(ps[0])),
+  },
+    h('div', { class: 'comp' }, m.competition.name),
+    h('div', { class: 'round' }, m.matchday ? `Fecha ${m.matchday}` : ''),
+    h('div', { class: 'board' },
+      side(m.home, 'Local'),
+      h('div', {},
+        h('div', { class: 'score' }, showScore ? `${m.score.home ?? 0} : ${m.score.away ?? 0}` : timeFmt.format(new Date(m.utcDate))),
+        h('span', { class: `pill${live ? ' live' : ''}` }, live ? 'En vivo' : showScore ? statusText(m) : 'Hora UY'),
+      ),
+      side(m.away, 'Visitante'),
+    ),
+    h('div', { class: 'uy' }, ps.map((p) => h('span', {}, `🇺🇾 ${p.name}`))),
   );
 }
 
 function matchCard(m) {
-  const players = m.players.map((id) => state.players.get(id)).filter(Boolean);
-  const uyTeamIds = new Set(players.map((p) => p.team.id));
-  const showScore = m.status === 'FINISHED' || LIVE.has(m.status);
-  const comp = [m.competition.name, m.matchday ? `Fecha ${m.matchday}` : null].filter(Boolean).join(' · ');
-  return h('article', { class: 'card match' },
-    timeCell(m),
-    h('div', {},
-      h('div', { class: 'comp' }, comp),
-      h('div', { class: 'teams' },
-        teamRow(m.home, m.score.home, uyTeamIds, showScore),
-        teamRow(m.away, m.score.away, uyTeamIds, showScore),
-      ),
-      h('div', { class: 'chips' },
-        players.map((p) => h('button', {
-          class: 'chip', type: 'button', title: `Ver ficha de ${p.name}`,
-          onclick: () => openPlayer(p.slug),
-        },
-          h('span', { class: 'pos' }, POS_ABBR[p.position] ?? '·'),
-          p.name,
-        )),
-      ),
+  const ps = playersOf(m);
+  const uyTeams = new Set(ps.map((p) => p.team.id));
+  const live = LIVE.has(m.status);
+  const showScore = live || m.status === 'FINISHED';
+  const row = (team, score) => h('div', { class: `trow${uyTeams.has(team.id) ? ' uyteam' : ''}` },
+    h('div', { class: 'crest-md' }, crest(team)),
+    h('div', { class: 'n' }, team.shortName || team.name),
+    showScore ? h('div', { class: 's' }, score ?? '') : null,
+  );
+  return h('article', { class: `card match${live ? ' live' : ''}` },
+    h('div', { class: 'meta' },
+      h('span', {}, m.matchday ? `Fecha ${m.matchday}` : m.competition.name),
+      h('span', { class: live ? 'live' : '' }, statusText(m)),
     ),
+    row(m.home, m.score.home),
+    h('div', { class: 'vs' }, 'vs'),
+    row(m.away, m.score.away),
+    h('div', { class: 'uy-chips' }, ps.map(playerChip)),
   );
 }
 
-function renderMatches() {
-  const list = document.getElementById('match-list');
-  const matches = visibleMatches().filter((m) => dayKey(m.utcDate) === state.day);
-  if (matches.length) {
-    list.replaceChildren(...matches.map(matchCard));
-    return;
+function viewMatches() {
+  const dayMatches = visibleMatches().filter((m) => dayKey(m.utcDate) === state.day);
+  const today = dayKey(new Date());
+  const dayLabel = state.day === today ? 'Hoy' : capitalize(headDayFmt.format(keyToDate(state.day)));
+
+  const content = [
+    brandHeader('Calendario', 'Uruguayos en el exterior · hora de Uruguay'),
+    filterChips(
+      [['', 'Todas'], ...usedCompetitions().map((c) => [c.code, c.name])],
+      state.league,
+      (v) => { state.league = v; render(); },
+    ),
+    dayStrip(),
+  ];
+
+  if (!dayMatches.length) {
+    const next = visibleMatches().find((m) => dayKey(m.utcDate) > state.day);
+    content.push(h('div', { class: 'card empty', style: 'margin-top:20px' },
+      h('p', {}, `${dayLabel}: ningún uruguayo juega.`),
+      next ? h('button', { class: 'btn', type: 'button', onclick: () => { state.day = dayKey(next.utcDate); render(); } },
+        `Ir al ${longDayFmt.format(new Date(next.utcDate))}`) : null,
+    ));
+    return content;
   }
-  const next = visibleMatches().find((m) => dayKey(m.utcDate) > state.day);
-  list.replaceChildren(
-    h('div', { class: 'card empty' },
-      h('p', {}, 'Ningún uruguayo juega este día.'),
-      next
-        ? h('button', {
-            class: 'btn ghost', type: 'button',
-            onclick: () => { state.day = dayKey(next.utcDate); render(); },
-          }, `Próximo: ${longDayFmt.format(new Date(next.utcDate))}`)
-        : null,
-    ),
+
+  const top = featured(dayMatches);
+  content.push(
+    h('div', { class: 'section-title' }, LIVE.has(top.status) ? 'En vivo' : 'Destacado', h('small', {}, dayLabel)),
+    heroCard(top),
   );
+
+  // Agrupar por competición, en el orden en que aparecen.
+  const groups = new Map();
+  for (const m of dayMatches) {
+    if (!groups.has(m.competition.code)) groups.set(m.competition.code, { comp: m.competition, items: [] });
+    groups.get(m.competition.code).items.push(m);
+  }
+  for (const { comp, items } of groups.values()) {
+    const open = !state.collapsed.has(comp.code);
+    content.push(
+      h('button', {
+        class: 'group-head', type: 'button', 'aria-expanded': String(open),
+        onclick: () => { open ? state.collapsed.add(comp.code) : state.collapsed.delete(comp.code); render(); },
+      },
+        comp.emblem ? h('img', { src: comp.emblem, alt: '' }) : null,
+        h('span', { class: 'gname' }, comp.name),
+        h('span', { class: 'gcount' }, `${items.length} ${items.length === 1 ? 'partido' : 'partidos'}`),
+        icon(ICON_CHEVRON, 'chev'),
+      ),
+      open ? h('div', { class: 'cards' }, items.map(matchCard)) : null,
+    );
+  }
+  return content;
 }
 
+// ---------- Pantalla: Jugadores ----------
+
+const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 function nextMatchOf(player) {
   const now = Date.now() - 2 * 3600000;
-  return state.data.matches.find((m) => m.players.includes(player.id) && new Date(m.utcDate).getTime() > now);
+  return state.data.matches.find((m) => m.players.includes(player.id) && new Date(m.utcDate).getTime() > now && m.status !== 'FINISHED');
 }
 
-function renderPlayers() {
-  const q = state.query.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const items = state.data.players
-    .filter((p) => !state.league || p.league.code === state.league || state.data.matches.some((m) => m.competition.code === state.league && m.players.includes(p.id)))
-    .filter((p) => !q || norm(p.name).includes(q) || norm(p.team.name).includes(q))
-    .map((p) => {
-      const next = nextMatchOf(p);
-      const nextText = next
-        ? `Próximo: ${longDayFmt.format(new Date(next.utcDate))}, ${timeFmt.format(new Date(next.utcDate))}`
-        : 'Sin partidos próximos';
-      return h('li', { class: 'card player' },
-        h('div', {},
-          h('button', { class: 'link-btn name', type: 'button', onclick: () => openPlayer(p.slug) }, p.name),
-          h('div', { class: 'meta' }, [p.position, p.team.shortName || p.team.name, p.league.name].filter(Boolean).join(' · ')),
-          h('div', { class: 'meta' }, nextText),
-        ),
-        h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Ver ficha de ${p.name}`, onclick: () => openPlayer(p.slug) }, 'Ver ficha'),
-      );
-    });
-  document.getElementById('player-list').replaceChildren(
-    ...(items.length ? items : [h('li', { class: 'muted' }, 'No hay jugadores que coincidan.')]),
+function avatar(p) {
+  return h('div', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p.name), h('span', { class: 'mini' }, crest(p.team)));
+}
+
+function playerRow(p) {
+  const next = nextMatchOf(p);
+  return h('button', { class: 'card prow', type: 'button', onclick: () => go(playerHash(p)) },
+    avatar(p),
+    h('div', { class: 'info' },
+      h('div', { class: 'pname' }, p.name),
+      h('div', { class: 'psub' }, [p.position, p.team.shortName || p.team.name].filter(Boolean).join(' · ')),
+    ),
+    h('div', { class: 'next' },
+      next ? [h('b', {}, timeFmt.format(new Date(next.utcDate))), shortDateFmt.format(new Date(next.utcDate))] : 'Sin partidos',
+    ),
   );
 }
 
-// ---------- Ficha del jugador ----------
+function renderPlayerList(list) {
+  const q = norm(state.query.trim());
+  const items = state.data.players
+    .filter((p) => !state.playerLeague || p.league.code === state.playerLeague)
+    .filter((p) => !q || norm(p.name).includes(q) || norm(p.team.name).includes(q))
+    .map((p) => ({ p, next: nextMatchOf(p)?.utcDate ?? '9999' }))
+    // Primero los que juegan antes.
+    .sort((a, b) => a.next.localeCompare(b.next) || a.p.name.localeCompare(b.p.name, 'es'))
+    .map(({ p }) => p);
+  list.replaceChildren(...(items.length ? items.map(playerRow) : [h('p', { class: 'card empty' }, 'No hay jugadores que coincidan.')]));
+}
 
-const shortDateFmt = new Intl.DateTimeFormat('es-UY', { timeZone: TZ, day: 'numeric', month: 'short' });
-const birthFmt = new Intl.DateTimeFormat('es-UY', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
+function viewPlayers() {
+  const leagues = [...new Map(state.data.players.map((p) => [p.league.code, p.league.name])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  const list = h('div', { class: 'plist' });
+  const input = h('input', {
+    type: 'search', placeholder: 'Buscar jugador o club', 'aria-label': 'Buscar jugador o club',
+    oninput: (e) => { state.query = e.target.value; renderPlayerList(list); },
+  });
+  input.value = state.query;
+  renderPlayerList(list);
+  return [
+    brandHeader('Jugadores', `${state.data.players.length} uruguayos en las ligas que seguimos`),
+    h('label', { class: 'search' }, icon(ICON_SEARCH), input),
+    filterChips([['', 'Todas'], ...leagues], state.playerLeague, (v) => { state.playerLeague = v; render(); }),
+    list,
+  ];
+}
+
+// ---------- Pantalla: Ficha ----------
 
 function ageFrom(birth) {
   if (!birth) return null;
@@ -180,44 +343,6 @@ function ageFrom(birth) {
   return age;
 }
 
-const fact = (k, v) => (v == null || v === '' ? null : h('div', { class: 'fact' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)));
-
-function yearsLabel(s, isLast) {
-  if (!s.from) return '';
-  if (!s.to) return isLast ? `${s.from}–actualidad` : `${s.from}–`;
-  return s.from === s.to ? `${s.from}` : `${s.from}–${s.to}`;
-}
-
-function timeline(stints) {
-  return h('ol', { class: 'timeline' },
-    stints.map((s, i) => {
-      const isLast = i === stints.length - 1;
-      const nums = [s.apps != null ? `${s.apps} PJ` : null, s.goals != null ? `${s.goals} G` : null].filter(Boolean).join(' · ');
-      return h('li', { class: !s.to && isLast ? 'current' : null },
-        h('div', {}, h('div', { class: 'years' }, yearsLabel(s, isLast)), h('div', { class: 'team-name' }, s.team)),
-        nums ? h('div', { class: 'nums' }, nums) : null,
-      );
-    }),
-  );
-}
-
-function resultBadge(m, teamId) {
-  if (m.score.home == null) return h('span', { class: 'badge N' }, '–');
-  const mine = m.home.id === teamId ? m.score.home : m.score.away;
-  const theirs = m.home.id === teamId ? m.score.away : m.score.home;
-  const r = mine > theirs ? ['W', 'G'] : mine < theirs ? ['L', 'P'] : ['D', 'E'];
-  return h('span', { class: `badge ${r[0]}`, 'aria-label': { W: 'Ganó', L: 'Perdió', D: 'Empató' }[r[0]] }, r[1]);
-}
-
-function matchLine(m, p, past) {
-  const vs = `${m.home.shortName} ${past && m.score.home != null ? `${m.score.home}-${m.score.away}` : 'vs'} ${m.away.shortName}`;
-  return h('li', {},
-    past ? resultBadge(m, p.team.id) : h('span', { class: 'badge N', 'aria-hidden': 'true' }, '⚽'),
-    h('span', { class: 'date' }, past ? shortDateFmt.format(new Date(m.utcDate)) : `${shortDateFmt.format(new Date(m.utcDate))} ${timeFmt.format(new Date(m.utcDate))}`),
-    h('span', {}, vs, h('span', { class: 'muted small' }, ` · ${m.competition.name}`)),
-  );
-}
-
 function nationalLabel(name) {
   const sub = name.match(/sub-?\s?(\d+)/i);
   if (sub) return `Uruguay Sub-${sub[1]}`;
@@ -226,89 +351,182 @@ function nationalLabel(name) {
   return name;
 }
 
-function playerDetail(p) {
+const kv = (k, v) => h('div', { class: 'kv' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v ?? '–'));
+const fact = (k, v) => (v ? h('div', { class: 'card fact' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)) : null);
+
+function resultBadge(m, teamId) {
+  if (m.score.home == null) return h('span', { class: 'badge' }, '–');
+  const mine = m.home.id === teamId ? m.score.home : m.score.away;
+  const theirs = m.home.id === teamId ? m.score.away : m.score.home;
+  const [cls, txt, label] = mine > theirs ? ['W', 'G', 'Ganó'] : mine < theirs ? ['L', 'P', 'Perdió'] : ['D', 'E', 'Empató'];
+  return h('span', { class: `badge ${cls}`, 'aria-label': label }, txt);
+}
+
+function resultLine(m, p, past) {
+  const d = new Date(m.utcDate);
+  const vs = past && m.score.home != null
+    ? `${m.home.shortName} ${m.score.home}-${m.score.away} ${m.away.shortName}`
+    : `${m.home.shortName} vs ${m.away.shortName}`;
+  return h('div', { class: 'rline' },
+    past ? resultBadge(m, p.team.id) : h('span', { class: 'badge', 'aria-hidden': 'true' }, '⚽'),
+    h('div', { class: 'what' }, vs, h('small', {}, m.competition.name)),
+    h('div', { class: 'when' }, shortDateFmt.format(d), past ? null : h('div', {}, timeFmt.format(d))),
+  );
+}
+
+function timeline(stints, mapName = (n) => n) {
+  return h('ol', { class: 'card timeline' },
+    stints.map((s, i) => {
+      const last = i === stints.length - 1;
+      const yrs = !s.from ? '' : !s.to ? `${s.from} – actualidad` : s.from === s.to ? `${s.from}` : `${s.from} – ${s.to}`;
+      return h('li', { class: !s.to && last ? 'current' : null },
+        h('div', {}, h('div', { class: 'yrs' }, yrs), h('div', { class: 'tn' }, mapName(s.team))),
+        s.apps != null || s.goals != null
+          ? h('div', { class: 'tnums' }, h('b', {}, s.apps ?? '–'), ' PJ', h('br'), h('b', {}, s.goals ?? '–'), ' G')
+          : null,
+      );
+    }),
+  );
+}
+
+function tabPerfil(p) {
   const bio = p.bio ?? {};
+  const totals = p.season.reduce((a, s) => ({ pj: a.pj + (s.playedMatches ?? 0), g: a.g + s.goals, as: a.as + (s.assists ?? 0) }), { pj: 0, g: 0, as: 0 });
+  const age = ageFrom(p.birth);
+  const next = nextMatchOf(p);
+  const out = [
+    h('div', { class: 'card pcard' },
+      h('span', { class: 'ghost', 'aria-hidden': 'true' }, initialsOf(p.name)),
+      kv('Edad', age != null ? `${age} años` : null),
+      kv('Posición', p.position),
+      kv('Partidos (temp.)', p.season.length ? totals.pj : null),
+      kv('Goles · Asist.', `${totals.g} · ${totals.as}`),
+    ),
+    h('div', { class: 'facts' },
+      fact('País', '🇺🇾 Uruguay'),
+      fact('Nacimiento', p.birth ? birthFmt.format(new Date(`${p.birth}T00:00:00Z`)) : null),
+      fact('Lugar', bio.birthPlace),
+      fact('Altura', bio.height ? `${bio.height} cm` : null),
+      fact('Club', p.team.shortName || p.team.name),
+      fact('Liga', p.league.name),
+    ),
+  ];
+  if (next) {
+    out.push(h('div', { class: 'section-title' }, 'Próximo partido', h('small', {}, capitalize(longDayFmt.format(new Date(next.utcDate))))), matchCard(next));
+  }
+  return out;
+}
+
+function tabTemporada(p) {
   const now = Date.now();
   const own = state.data.matches.filter((m) => m.players.includes(p.id));
   const past = own.filter((m) => m.status === 'FINISHED').slice(-5).reverse();
   const upcoming = own.filter((m) => new Date(m.utcDate).getTime() > now && m.status !== 'FINISHED').slice(0, 3);
+  const out = [];
+  if (p.season.length) {
+    out.push(h('div', { class: 'statgrid' }, p.season.map((s) => h('div', { class: 'card stat' },
+      h('div', { class: 'c' }, s.competition, h('small', {}, s.season ? ` · ${s.season}` : '')),
+      h('div', { class: 'nums' },
+        h('div', {}, h('b', {}, s.playedMatches ?? '–'), h('span', {}, 'Partidos')),
+        h('div', {}, h('b', {}, s.goals), h('span', {}, 'Goles')),
+        h('div', {}, h('b', {}, s.assists ?? 0), h('span', {}, 'Asistencias')),
+      ),
+    ))));
+  } else {
+    out.push(h('div', { class: 'card empty' }, 'Sin goles esta temporada en las competiciones que seguimos.'));
+  }
+  out.push(h('p', { class: 'note' }, 'Estadísticas disponibles solo para jugadores con al menos un gol.'));
+  if (upcoming.length) out.push(h('div', { class: 'section-title' }, 'Próximos partidos'), h('div', { class: 'card rlist' }, upcoming.map((m) => resultLine(m, p, false))));
+  if (past.length) out.push(h('div', { class: 'section-title' }, 'Últimos resultados', h('small', {}, p.team.shortName)), h('div', { class: 'card rlist' }, past.map((m) => resultLine(m, p, true))));
+  return out;
+}
+
+function tabTrayectoria(p) {
+  const bio = p.bio ?? {};
   const career = bio.career ?? [];
   const national = bio.nationalTeams ?? [];
-  const age = ageFrom(p.birth);
-
-  const sections = [
-    h('h3', {}, 'Datos personales'),
-    h('div', { class: 'facts' },
-      fact('Edad', age != null ? `${age} años` : null),
-      fact('Nacimiento', p.birth ? birthFmt.format(new Date(`${p.birth}T00:00:00Z`)) : null),
-      fact('Lugar', bio.birthPlace),
-      fact('Altura', bio.height ? `${(bio.height / 100).toFixed(2).replace('.', ',')} m` : null),
-      fact('Posición', p.position),
-    ),
-
-    h('h3', {}, 'Temporada'),
-    p.season.length
-      ? h('table', { class: 'stats' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'Competición'), h('th', { title: 'Partidos jugados' }, 'PJ'), h('th', { title: 'Goles' }, 'G'), h('th', { title: 'Asistencias' }, 'A'))),
-          h('tbody', {}, p.season.map((s) => h('tr', {},
-            h('td', {}, `${s.competition}${s.season ? ` ${s.season}` : ''}`),
-            h('td', {}, s.playedMatches ?? '–'), h('td', {}, s.goals), h('td', {}, s.assists ?? 0),
-          ))),
-        )
-      : h('p', { class: 'muted small' }, 'Sin goles esta temporada en las competiciones que seguimos.'),
-    h('p', { class: 'note' }, 'Estadísticas disponibles solo para jugadores con al menos un gol.'),
-  ];
-
-  if (upcoming.length) sections.push(h('h3', {}, 'Próximos partidos'), h('ul', { class: 'results' }, upcoming.map((m) => matchLine(m, p, false))));
-  if (past.length) sections.push(h('h3', {}, `Últimos resultados de ${p.team.shortName}`), h('ul', { class: 'results' }, past.map((m) => matchLine(m, p, true))));
-
-  if (career.length) sections.push(h('h3', {}, 'Trayectoria'), timeline(career));
-  if (national.length) sections.push(h('h3', {}, 'Selección'), timeline(national.map((s) => ({ ...s, team: nationalLabel(s.team) }))));
-  if (career.length || national.length) sections.push(h('p', { class: 'note' }, 'Trayectoria según Wikidata; puede no estar al día.'));
-  if (!p.bio) sections.push(h('p', { class: 'note' }, 'Todavía no tenemos la trayectoria de este jugador.'));
-
-  return [
-    h('header', { class: 'pd-head' },
-      h('h2', { id: 'pd-name' }, p.name),
-      h('div', { class: 'sub' }, crest(p.team), `${p.team.shortName || p.team.name} · ${p.league.name}`),
-      h('button', { class: 'pd-close', type: 'button', 'aria-label': 'Cerrar', onclick: () => closePlayer() }, '×'),
-    ),
-    h('div', { class: 'pd-body' }, sections),
-  ];
+  if (!career.length && !national.length) return [h('div', { class: 'card empty' }, 'Todavía no tenemos la trayectoria de este jugador.')];
+  const out = [];
+  if (career.length) out.push(h('div', { class: 'section-title', style: 'margin-top:4px' }, 'Clubes'), timeline(career));
+  if (national.length) out.push(h('div', { class: 'section-title' }, 'Selección'), timeline(national, nationalLabel));
+  out.push(h('p', { class: 'note' }, 'Según Wikidata; puede no estar al día.'));
+  return out;
 }
 
-const dialog = () => document.getElementById('player-dialog');
+const PLAYER_TABS = [['perfil', 'Perfil', tabPerfil], ['temporada', 'Temporada', tabTemporada], ['trayectoria', 'Trayectoria', tabTrayectoria]];
 
-function showPlayerFromHash() {
-  const slug = decodeURIComponent(location.hash.match(/^#jugador\/(.+)$/)?.[1] ?? '');
-  const p = slug && state.data?.players.find((x) => x.slug === slug);
-  const dlg = dialog();
-  if (!p) {
-    if (dlg.open) dlg.close();
-    return;
+function viewPlayer(p) {
+  const body = h('div', { role: 'tabpanel', id: 'ptab-panel' });
+  const tabs = h('div', { class: 'ptabs', role: 'tablist' });
+  const select = (id) => {
+    state.playerTab = id;
+    for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.id === id));
+    body.replaceChildren(...PLAYER_TABS.find((t) => t[0] === id)[2](p).filter(Boolean));
+  };
+  for (const [id, label] of PLAYER_TABS) {
+    tabs.append(h('button', { class: 'ptab', type: 'button', role: 'tab', 'data-id': id, 'aria-controls': 'ptab-panel', onclick: () => select(id) }, label));
   }
-  document.getElementById('player-detail').replaceChildren(...playerDetail(p));
-  document.title = `${p.name} · Legionarios UY`;
-  if (!dlg.open) dlg.showModal();
-  dlg.scrollTop = 0;
+  select(state.playerTab);
+  return [
+    h('div', { class: 'pbar' },
+      h('button', {
+        class: 'back', type: 'button', 'aria-label': 'Volver',
+        onclick: () => (state.internalNav > 0 ? history.back() : go('#/jugadores')),
+      }, icon(ICON_BACK)),
+      h('h1', {}, p.name),
+      h('div', { class: 'club', title: p.team.name }, crest(p.team)),
+    ),
+    tabs,
+    body,
+  ];
 }
 
-function openPlayer(slug) {
-  const target = `#jugador/${encodeURIComponent(slug)}`;
-  // Si el hash ya es ese, no hay hashchange: abrir directo.
-  if (location.hash === target) showPlayerFromHash();
-  else location.hash = target;
-}
+// ---------- Router ----------
 
-function closePlayer() {
-  if (location.hash.startsWith('#jugador/')) history.pushState(null, '', location.pathname + location.search);
-  if (dialog().open) dialog().close();
+function route() {
+  const hash = location.hash;
+  // Acepta también links viejos (#jugador/slug).
+  const player = hash.match(/^#\/?jugador\/(.+)$/);
+  if (player) return { view: 'player', slug: decodeURIComponent(player[1]) };
+  if (hash.startsWith('#/jugadores')) return { view: 'players' };
+  return { view: 'matches' };
 }
 
 function render() {
-  renderDays();
-  renderMatches();
-  renderPlayers();
+  const { view, slug } = route();
+  const main = document.getElementById('view');
+  const changed = view !== state.lastView || (slug ?? null) !== state.lastSlug;
+  let content;
+  let title = TITLE;
+  if (view === 'player') {
+    const p = state.data.players.find((x) => x.slug === slug);
+    if (!p) {
+      content = [h('div', { class: 'card empty', style: 'margin-top:40px' }, 'No encontramos ese jugador.', h('br'), h('a', { class: 'btn', href: '#/jugadores' }, 'Ver jugadores'))];
+    } else {
+      if (slug !== state.lastSlug) state.playerTab = 'perfil';
+      content = viewPlayer(p);
+      title = `${p.name} · Legionarios UY`;
+    }
+  } else if (view === 'players') {
+    content = viewPlayers();
+  } else {
+    content = viewMatches();
+  }
+  main.replaceChildren(...content.flat().filter(Boolean));
+  document.title = title;
+  for (const tab of document.querySelectorAll('.tab')) {
+    const active = tab.dataset.tab === (view === 'player' ? 'players' : view);
+    tab.classList.toggle('active', active);
+    if (active) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  if (changed) {
+    // Dos veces: el navegador puede reajustar el scroll después del cambio de hash.
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+  state.lastView = view;
+  state.lastSlug = slug ?? null;
 }
 
 async function init() {
@@ -317,33 +535,14 @@ async function init() {
     if (!res.ok) throw new Error(res.status);
     state.data = await res.json();
   } catch {
-    document.getElementById('match-list').replaceChildren(
-      h('p', { class: 'card' }, 'No se pudieron cargar los datos. Probá de nuevo en un rato.'),
-    );
+    document.getElementById('view').replaceChildren(h('p', { class: 'card empty', style: 'margin-top:40px' }, 'No se pudieron cargar los datos. Probá de nuevo en un rato.'));
     return;
   }
   state.players = new Map(state.data.players.map((p) => [p.id, p]));
   document.getElementById('demo-banner').hidden = !state.data.demo;
   document.getElementById('updated').textContent = `Actualizado: ${updatedFmt.format(new Date(state.data.generatedAt))}`;
-
-  const select = document.getElementById('league-filter');
-  const used = new Set(state.data.matches.map((m) => m.competition.code));
-  for (const c of state.data.competitions.filter((c) => used.has(c.code))) {
-    select.append(h('option', { value: c.code }, c.name));
-  }
-  select.addEventListener('change', () => { state.league = select.value; render(); });
-  document.getElementById('player-search').addEventListener('input', (e) => { state.query = e.target.value; renderPlayers(); });
-
+  window.addEventListener('hashchange', () => { state.internalNav++; render(); });
   render();
-
-  const dlg = dialog();
-  dlg.addEventListener('close', () => {
-    document.title = 'Legionarios UY · Cuándo juegan los uruguayos en el exterior';
-    if (location.hash.startsWith('#jugador/')) history.pushState(null, '', location.pathname + location.search);
-  });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-  window.addEventListener('hashchange', showPlayerFromHash);
-  showPlayerFromHash();
 }
 
 init();
